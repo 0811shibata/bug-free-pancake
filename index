@@ -1,0 +1,85 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>tilt-harmony — prototype</title>
+  <style>
+    body { font-family: system-ui, -apple-system; padding: 20px; max-width:720px; margin:auto; }
+    button { font-size:18px; padding:12px 18px; }
+    label { display:block; margin:8px 0; }
+  </style>
+</head>
+<body>
+  <h1>tilt-harmony（プロトタイプ）</h1>
+  <p>iPhoneを傾けてハモりを探るプロトタイプです。Startを押して許可してください。</p>
+
+  <button id="startBtn">Start (許可 & 音を開始)</button>
+  <div id="status">待機中</div>
+
+  <label>最低周波数 <input id="minF" type="number" value="220"></label>
+  <label>最高周波数 <input id="maxF" type="number" value="880"></label>
+  <label>ボリューム（0-1） <input id="vol" type="number" step="0.01" value="0.08"></label>
+
+<script>
+const startBtn = document.getElementById('startBtn');
+const status = document.getElementById('status');
+
+let audioCtx, osc, gainNode;
+
+function mapRange(x, inMin, inMax, outMin, outMax) {
+  const t = Math.max(0, Math.min(1, (x - inMin) / (inMax - inMin)));
+  return outMin + t * (outMax - outMin);
+}
+
+async function startAudioAndSensors() {
+  // 1) Device motion permission for iOS (must be called inside user gesture)
+  if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+    try {
+      const r = await DeviceMotionEvent.requestPermission();
+      if (r !== 'granted') { status.textContent = 'Motion permission denied'; return; }
+    } catch (e) {
+      status.textContent = 'Motion permission error';
+      console.error(e);
+      return;
+    }
+  }
+
+  // 2) create AudioContext (must be created / resumed from user gesture on many browsers)
+  audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  await audioCtx.resume();
+
+  // 3) create oscillator + gain
+  osc = audioCtx.createOscillator();
+  osc.type = 'sine';
+  gainNode = audioCtx.createGain();
+  gainNode.gain.value = parseFloat(document.getElementById('vol').value || 0.08);
+
+  osc.connect(gainNode);
+  gainNode.connect(audioCtx.destination);
+  osc.start();
+
+  // 4) sensor handler
+  window.addEventListener('deviceorientation', (ev) => {
+    // ev.gamma : -90 ~ 90 (左右の傾き)
+    // ev.beta  : -180 ~ 180 (前後の傾き)
+    const gamma = ev.gamma ?? 0;
+    // choose which axis you prefer: gamma (左右) / beta (前後)
+    const minF = parseFloat(document.getElementById('minF').value || 220);
+    const maxF = parseFloat(document.getElementById('maxF').value || 880);
+    // map gamma (-90..90) -> minF..maxF
+    const freq = mapRange(gamma, -90, 90, minF, maxF);
+    osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+    status.textContent = `gamma=${gamma.toFixed(1)}  freq=${Math.round(freq)}Hz`;
+  }, true);
+
+  status.textContent = '動作中 — 傾けてみてください';
+}
+
+startBtn.addEventListener('click', async () => {
+  startBtn.disabled = true;
+  await startAudioAndSensors();
+});
+</script>
+</body>
+</html>
